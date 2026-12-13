@@ -13,6 +13,82 @@ export function newDrawingId(): string {
   return `${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
 }
 
+type NormPoint = { x: number; y: number };
+
+function perpDistance(point: NormPoint, a: NormPoint, b: NormPoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return Math.hypot(point.x - a.x, point.y - a.y);
+  return Math.abs(dy * point.x - dx * point.y + b.x * a.y - b.y * a.x) / len;
+}
+
+function rdp(points: NormPoint[], epsilon: number): NormPoint[] {
+  if (points.length < 3) return points.slice();
+  let max = 0;
+  let index = 0;
+  const first = points[0];
+  const last = points[points.length - 1];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const distance = perpDistance(points[i], first, last);
+    if (distance > max) {
+      max = distance;
+      index = i;
+    }
+  }
+  if (max > epsilon) {
+    const left = rdp(points.slice(0, index + 1), epsilon);
+    const right = rdp(points.slice(index), epsilon);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [first, last];
+}
+
+function relax(points: NormPoint[]): NormPoint[] {
+  if (points.length < 3) return points.slice();
+  return points.map((point, index) => {
+    if (index === 0 || index === points.length - 1) return point;
+    const prev = points[index - 1];
+    const next = points[index + 1];
+    return {
+      x: prev.x * 0.25 + point.x * 0.5 + next.x * 0.25,
+      y: prev.y * 0.25 + point.y * 0.5 + next.y * 0.25,
+    };
+  });
+}
+
+/** Simplify a freehand stroke in time/price space and round the corners. Endpoints stay put. */
+export function smoothFreehand(points: PricePoint[]): PricePoint[] {
+  const clean = points.filter((point) => Number.isFinite(point.time) && Number.isFinite(point.price));
+  if (clean.length < 2) return clean.slice();
+  const first = clean[0];
+  const last = clean[clean.length - 1];
+  let tMin = first.time;
+  let tMax = first.time;
+  let pMin = first.price;
+  let pMax = first.price;
+  for (const point of clean) {
+    tMin = Math.min(tMin, point.time);
+    tMax = Math.max(tMax, point.time);
+    pMin = Math.min(pMin, point.price);
+    pMax = Math.max(pMax, point.price);
+  }
+  const tSpan = tMax - tMin || 1;
+  const pSpan = pMax - pMin || 1;
+  const norm = clean.map((point) => ({ x: (point.time - tMin) / tSpan, y: (point.price - pMin) / pSpan }));
+  let shaped = relax(relax(rdp(norm, 0.008)));
+  if (shaped.length > 600) {
+    const step = Math.ceil(shaped.length / 500);
+    const down = shaped.filter((_, index) => index % step === 0);
+    if (down[down.length - 1] !== shaped[shaped.length - 1]) down.push(shaped[shaped.length - 1]);
+    shaped = down;
+  }
+  const mapped = shaped.map((point) => ({ time: tMin + point.x * tSpan, price: pMin + point.y * pSpan }));
+  mapped[0] = { time: first.time, price: first.price };
+  mapped[mapped.length - 1] = { time: last.time, price: last.price };
+  return mapped;
+}
+
 export function fibPrice(start: number, end: number, level: number): number {
   return end + (start - end) * level;
 }
@@ -25,6 +101,25 @@ export function positionRR(entry: number, stop: number, takeProfit: number): num
   const risk = Math.abs(entry - stop);
   if (risk === 0) return 0;
   return Math.abs(takeProfit - entry) / risk;
+}
+
+export function makePlannerPosition(side: 'long' | 'short', entry: number, time: number, intervalSec: number): Drawing {
+  const risk = Math.abs(entry) * 0.008;
+  const span = Math.max(60, intervalSec * 16);
+  return {
+    id: newDrawingId(),
+    type: 'position',
+    entryTime: time - span,
+    endTime: time + span,
+    entry,
+    stop: side === 'long' ? entry - risk : entry + risk,
+    takeProfit: side === 'long' ? entry + risk * 2 : entry - risk * 2,
+    style: {
+      color: side === 'long' ? '#26a69a' : '#ef5350',
+      width: 1,
+      lineStyle: 'solid',
+    },
+  };
 }
 
 export function positionFromPoints(a: PricePoint, b: PricePoint, style: DrawStyle, intervalSec: number): Drawing {
@@ -153,6 +248,26 @@ function hitOne(drawing: Drawing, px: number, py: number, project: Project): Han
     if (px >= left && px <= right && py >= top && py <= bottom) return 'body';
     return null;
   }
+  if (drawing.type === 'pen') {
+    const first = drawing.points[0];
+    const last = drawing.points[drawing.points.length - 1];
+    if (!first || !last) return null;
+    if (near(px, py, project.x(first.time), project.y(first.price))) return 'a';
+    if (near(px, py, project.x(last.time), project.y(last.price))) return 'b';
+    const radius = LINE + drawing.style.width;
+    for (let i = 1; i < drawing.points.length; i += 1) {
+      const prev = drawing.points[i - 1];
+      const next = drawing.points[i];
+      const x1 = project.x(prev.time);
+      const y1 = project.y(prev.price);
+      const x2 = project.x(next.time);
+      const y2 = project.y(next.price);
+      if (x1 == null || y1 == null || x2 == null || y2 == null) continue;
+      if (distToSegment(px, py, x1, y1, x2, y2) <= radius) return 'body';
+    }
+    return null;
+  }
+  if (drawing.type !== 'position') return null;
   const x1 = project.x(drawing.entryTime);
   const x2 = project.x(drawing.endTime);
   const yEntry = project.y(drawing.entry);
@@ -196,6 +311,9 @@ export function applyHandle(start: Drawing, handle: HandleName, point: PricePoin
       return { ...start, a: shiftPoint(start.a, dt, dp), b: shiftPoint(start.b, dt, dp) };
     }
     if (start.type === 'hray' || start.type === 'text') return { ...start, a: shiftPoint(start.a, dt, dp) };
+    if (start.type === 'pen') {
+      return { ...start, points: start.points.map((point) => shiftPoint(point, dt, dp)) };
+    }
     return {
       ...start,
       entryTime: start.entryTime + dt,
@@ -211,6 +329,12 @@ export function applyHandle(start: Drawing, handle: HandleName, point: PricePoin
   }
   if ((start.type === 'hray' || start.type === 'text') && handle === 'a') {
     return { ...start, a: point };
+  }
+  if (start.type === 'pen') {
+    const points = start.points.slice();
+    if (handle === 'a') points[0] = point;
+    else if (handle === 'b') points[points.length - 1] = point;
+    return { ...start, points };
   }
   if (start.type === 'hline') return { ...start, price: point.price };
   if (start.type === 'rect') {
@@ -310,6 +434,12 @@ export function sanitizeDrawing(value: unknown): Drawing | null {
   if (raw.type === 'trend' || raw.type === 'rect' || raw.type === 'fib') {
     if (!isPoint(raw.a) || !isPoint(raw.b)) return null;
     return { id: raw.id, type: raw.type, a: raw.a, b: raw.b, style: raw.style };
+  }
+  if (raw.type === 'pen') {
+    if (!Array.isArray(raw.points)) return null;
+    const points = raw.points.filter(isPoint).slice(0, 800);
+    if (points.length < 2) return null;
+    return { id: raw.id, type: 'pen', points, style: raw.style };
   }
   if (raw.type === 'position') {
     const fields = [raw.entryTime, raw.endTime, raw.entry, raw.stop, raw.takeProfit];

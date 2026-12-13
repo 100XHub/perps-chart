@@ -80,6 +80,39 @@ export function logicalToTime(logical: number, candles: Candle[], intervalSec: n
   return t0 + frac * (t1 - t0 || step);
 }
 
+/** Map a fractional bar index to an x, because the chart only accepts integer indexes. */
+export function coordinateOnIndex(logical: number, xAtInteger: (index: number) => number | null): number | null {
+  if (!Number.isFinite(logical)) return null;
+  const i0 = Math.floor(logical);
+  const frac = logical - i0;
+  const x0 = xAtInteger(i0);
+  if (x0 == null || !Number.isFinite(x0)) return null;
+  if (frac < 1e-8) return x0;
+  const x1 = xAtInteger(i0 + 1);
+  if (x1 == null || !Number.isFinite(x1)) return x0;
+  return x0 + (x1 - x0) * frac;
+}
+
+/** Invert integer bar coordinates so a freehand point can sit between candles. */
+export function floatLogicalAt(x: number, rough: number, xAtInteger: (index: number) => number | null): number {
+  if (!Number.isFinite(x) || !Number.isFinite(rough)) return rough;
+  let index = Math.floor(rough);
+  for (let step = 0; step < 8; step += 1) {
+    const left = xAtInteger(index);
+    const right = xAtInteger(index + 1);
+    if (left == null || right == null || !Number.isFinite(left) || !Number.isFinite(right)) return rough;
+    const lo = Math.min(left, right);
+    const hi = Math.max(left, right);
+    if (x >= lo - 0.5 && x <= hi + 0.5) {
+      const span = right - left;
+      if (Math.abs(span) < 1e-6) return index;
+      return index + (x - left) / span;
+    }
+    index += x > right ? 1 : -1;
+  }
+  return rough;
+}
+
 export function nearestCandle(candles: Candle[], time: number): Candle | null {
   if (!candles.length) return null;
   let lo = 0;

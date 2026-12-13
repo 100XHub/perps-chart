@@ -2,6 +2,7 @@ import { DEFAULT_SETTINGS, defaultWatch } from '../defaults';
 import type { ChartSettings, Drawing, Exchange, IntervalId } from '../types';
 import { isHexColor } from './format';
 import { sanitizeDrawings } from './drawings';
+import { DEFAULT_PLANNER, type PlannerPrefs } from './risk';
 
 const PREFIX = 'perps-chart.v1';
 
@@ -13,6 +14,8 @@ export type Session = {
   magnet: boolean;
   drawingsVisible: boolean;
   watchlistOpen: boolean;
+  ticketOpen: boolean;
+  dockOpen: boolean;
 };
 
 export type Backup = {
@@ -31,6 +34,8 @@ const DEFAULT_SESSION: Session = {
   magnet: false,
   drawingsVisible: true,
   watchlistOpen: true,
+  ticketOpen: true,
+  dockOpen: true,
 };
 
 function readJson(key: string): unknown {
@@ -111,6 +116,8 @@ export function loadSession(): Session {
     magnet: item.magnet === true,
     drawingsVisible: item.drawingsVisible !== false,
     watchlistOpen: item.watchlistOpen !== false,
+    ticketOpen: item.ticketOpen !== false,
+    dockOpen: item.dockOpen !== false,
   };
 }
 
@@ -135,6 +142,30 @@ export function loadWatchlists(): Record<Exchange, string[]> {
 
 export function saveWatchlists(lists: Record<Exchange, string[]>) {
   writeJson(`${PREFIX}.watchlists`, lists);
+}
+
+function finiteIn(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : fallback;
+}
+
+export function loadPlanner(): PlannerPrefs {
+  const raw = readJson(`${PREFIX}.planner`);
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_PLANNER };
+  const item = raw as Partial<PlannerPrefs>;
+  return {
+    riskMode: item.riskMode === 'fixed' ? 'fixed' : 'percent',
+    riskPercent: finiteIn(item.riskPercent, 0.01, 100, DEFAULT_PLANNER.riskPercent),
+    riskUsd: finiteIn(item.riskUsd, 0.01, 1e12, DEFAULT_PLANNER.riskUsd),
+    orderType: item.orderType === 'limit' ? 'limit' : 'market',
+    postOnly: item.postOnly === true,
+    reduceOnly: item.reduceOnly === true,
+    leverageMode: item.leverageMode === 'manual' ? 'manual' : 'auto',
+    leverage: finiteIn(item.leverage, 1, 125, DEFAULT_PLANNER.leverage),
+  };
+}
+
+export function savePlanner(prefs: PlannerPrefs) {
+  writeJson(`${PREFIX}.planner`, prefs);
 }
 
 export function exportBackup(): Backup {

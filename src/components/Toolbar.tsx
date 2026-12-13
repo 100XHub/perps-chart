@@ -7,6 +7,7 @@ import {
   IconFib,
   IconHLine,
   IconMagnet,
+  IconPen,
   IconPosition,
   IconRay,
   IconRect,
@@ -24,6 +25,7 @@ const TOOLS: { id: ToolId; label: string; hint: string; icon: JSX.Element }[] = 
   { id: 'hray', label: 'Horizontal ray', hint: 'Level extending right', icon: <IconRay /> },
   { id: 'rect', label: 'Rectangle', hint: 'Price zone', icon: <IconRect /> },
   { id: 'fib', label: 'Fibonacci', hint: '0, 0.236, 0.382, 0.5, 0.618, 0.786, 1', icon: <IconFib /> },
+  { id: 'pen', label: 'Pen', hint: 'Freehand stroke locked to time and price', icon: <IconPen /> },
   { id: 'position', label: 'Long / Short', hint: 'Entry, stop, and target', icon: <IconPosition /> },
   { id: 'text', label: 'Text', hint: 'Click to label a price', icon: <IconText /> },
 ];

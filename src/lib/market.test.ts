@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeCandles, parseKlineRows } from './candles';
+import { coordinateOnIndex, floatLogicalAt, mergeCandles, parseKlineRows } from './candles';
 import { formatDateTime, ratioToPercent } from './format';
 import { apiErrorMessage, filterSymbols, parseBinanceQuotes, parseBinanceSymbols, parseFunding, parseToobitQuotes, parseToobitSymbols } from './market';
 import type { MarketSymbol } from '../types';
@@ -13,6 +13,13 @@ describe('klines', () => {
     ]);
     expect(candles).toHaveLength(2);
     expect(candles[1]).toMatchObject({ time: 1_700_000_060, close: 13, volume: 6 });
+  });
+
+  it('places a time between candles instead of on the left edge', () => {
+    const xAt = (index: number) => index * 10;
+    expect(coordinateOnIndex(2, xAt)).toBe(20);
+    expect(coordinateOnIndex(2.5, xAt)).toBe(25);
+    expect(floatLogicalAt(25, 3, xAt)).toBeCloseTo(2.5);
   });
 
   it('lets newer bars replace the same open time', () => {

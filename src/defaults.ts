@@ -62,6 +62,12 @@ export function defaultWatch(exchange: Exchange): string[] {
   return [...POPULAR];
 }
 
+export function baseAsset(symbol: string): string {
+  if (symbol.includes('-SWAP-')) return symbol.split('-')[0] || symbol;
+  if (symbol.endsWith('USDT')) return symbol.slice(0, -4);
+  return symbol;
+}
+
 export function displaySymbol(symbol: string): string {
   return symbol.replace('-SWAP-', '');
 }

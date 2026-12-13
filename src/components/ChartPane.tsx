@@ -15,13 +15,15 @@ import {
   type LogicalRange,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import type { Candle, ChartSettings, ToolId } from '../types';
+import type { Candle, ChartSettings, Exchange, ToolId } from '../types';
+import type { PaperExecutionAdapter } from '../lib/paper';
 import { displaySymbol } from '../defaults';
 import { findCandle } from '../lib/candles';
 import type { MarketController } from '../lib/feed';
 import { decimalsFromTick, formatChange, formatDateTime, formatPrice, formatTick, formatVolume, hexToRgba } from '../lib/format';
 import type { Drawing } from '../types';
 import { DrawingLayer } from './DrawingLayer';
+import { ExecutionOverlay } from './ExecutionOverlay';
 
 const LINE: Record<ChartSettings['crosshairStyle'], LineStyle> = {
   solid: LineStyle.Solid,
@@ -49,6 +51,15 @@ type Props = {
   status: string;
   onRetry: () => void;
   candleCount: number;
+  adapter: PaperExecutionAdapter;
+  exchange: Exchange;
+  base: string;
+  focusId: string | null;
+  focusNonce: number;
+  onFocusPosition: (id: string) => void;
+  executePlan: { id: string; ready: boolean; reason: string | null } | null;
+  onExecutePlan: (id: string) => void;
+  onProtectReject: (message: string) => void;
 };
 
 export function ChartPane(props: Props) {
@@ -339,6 +350,26 @@ export function ChartPane(props: Props) {
         up={props.settings.upBody}
         down={props.settings.downBody}
         hotkeys={props.hotkeys}
+        focusId={props.focusId}
+        focusNonce={props.focusNonce}
+        onFocusPosition={props.onFocusPosition}
+        executePlan={props.executePlan}
+        onExecutePlan={props.onExecutePlan}
+      />
+      <ExecutionOverlay
+        stackRef={stackRef}
+        chartRef={chartRef}
+        seriesRef={seriesRef}
+        chartReady={chartReady}
+        adapter={props.adapter}
+        symbol={props.symbol}
+        exchange={props.exchange}
+        tick={tick}
+        base={props.base}
+        up={props.settings.upBody}
+        down={props.settings.downBody}
+        tool={props.tool}
+        onReject={props.onProtectReject}
       />
       <div className="legend" ref={legendRef}>
         <div className="legend-head" data-k="head">

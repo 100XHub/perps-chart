@@ -188,6 +188,32 @@ function drawOne(ctx: CanvasRenderingContext2D, drawing: Drawing, scene: Scene, 
     ctx.fillText(drawing.text, x + 4, y - 2);
     return;
   }
+  if (drawing.type === 'pen') {
+    const coords: { x: number; y: number }[] = [];
+    for (const point of drawing.points) {
+      const x = scene.x(point.time);
+      const y = scene.y(point.price);
+      if (x == null || y == null) continue;
+      coords.push({ x, y });
+    }
+    if (coords.length < 2) return;
+    stroke(ctx, style);
+    ctx.beginPath();
+    ctx.moveTo(coords[0].x, coords[0].y);
+    if (coords.length === 2) {
+      ctx.lineTo(coords[1].x, coords[1].y);
+    } else {
+      for (let i = 1; i < coords.length - 1; i += 1) {
+        const mx = (coords[i].x + coords[i + 1].x) / 2;
+        const my = (coords[i].y + coords[i + 1].y) / 2;
+        ctx.quadraticCurveTo(coords[i].x, coords[i].y, mx, my);
+      }
+      const end = coords[coords.length - 1];
+      ctx.lineTo(end.x, end.y);
+    }
+    ctx.stroke();
+    return;
+  }
   const x1 = scene.x(drawing.entryTime);
   const x2 = scene.x(drawing.endTime);
   const yEntry = scene.y(drawing.entry);
@@ -260,6 +286,11 @@ function drawAnchors(ctx: CanvasRenderingContext2D, drawing: Drawing, scene: Sce
     points.push({ x: scene.plotW * 0.5, y: scene.y(drawing.price) });
   } else if (drawing.type === 'hray' || drawing.type === 'text') {
     points.push({ x: scene.x(drawing.a.time), y: scene.y(drawing.a.price) });
+  } else if (drawing.type === 'pen') {
+    const first = drawing.points[0];
+    const last = drawing.points[drawing.points.length - 1];
+    if (first) points.push({ x: scene.x(first.time), y: scene.y(first.price) });
+    if (last) points.push({ x: scene.x(last.time), y: scene.y(last.price) });
   } else {
     points.push(
       { x: scene.x(drawing.entryTime), y: scene.y(drawing.entry) },

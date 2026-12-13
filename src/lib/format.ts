@@ -28,6 +28,26 @@ export function formatVolume(value: number): string {
   return `${sign}${abs.toFixed(2)}`;
 }
 
+export function formatUsd(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return '—';
+  const abs = Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return value < 0 ? `−$${abs}` : `$${abs}`;
+}
+
+export function formatQty(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  const digits = abs >= 1000 ? 2 : abs >= 1 ? 3 : abs >= 0.01 ? 4 : 6;
+  const text = abs.toLocaleString('en-US', { maximumFractionDigits: digits });
+  return value < 0 ? `−${text}` : text;
+}
+
+export function formatR(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${value.toFixed(2)}R`;
+}
+
 export function formatChange(pct: number): string {
   if (!Number.isFinite(pct)) return '—';
   const sign = pct > 0 ? '+' : '';

@@ -64,6 +64,7 @@ export type Drawing =
   | { id: string; type: 'hray'; a: PricePoint; style: DrawStyle }
   | { id: string; type: 'rect'; a: PricePoint; b: PricePoint; style: DrawStyle }
   | { id: string; type: 'fib'; a: PricePoint; b: PricePoint; style: DrawStyle }
+  | { id: string; type: 'pen'; points: PricePoint[]; style: DrawStyle }
   | {
       id: string;
       type: 'position';
@@ -76,7 +77,9 @@ export type Drawing =
     }
   | { id: string; type: 'text'; a: PricePoint; text: string; style: DrawStyle };
 
-export type ToolId = 'cursor' | 'trend' | 'hline' | 'hray' | 'rect' | 'fib' | 'position' | 'text';
+export type ToolId = 'cursor' | 'trend' | 'hline' | 'hray' | 'rect' | 'fib' | 'pen' | 'position' | 'text';
+
+export type Side = 'long' | 'short';
 
 export type HandleName =
   | 'body'

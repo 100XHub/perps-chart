@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { INTERVALS, displaySymbol } from '../defaults';
-import { formatChange, formatCountdown, formatFunding, formatPrice, formatVolume } from '../lib/format';
+import { formatChange, formatCountdown, formatFunding, formatPrice, formatUsd, formatVolume } from '../lib/format';
 import type { ChartSettings, ConnStatus, Exchange, IntervalId, MarketSymbol } from '../types';
 import { IconSettings } from './icons';
 import { SymbolSearch } from './SymbolSearch';
@@ -18,6 +18,9 @@ type Props = {
   onSettings: () => void;
   watchlistOpen: boolean;
   onWatchlist: () => void;
+  ticketOpen: boolean;
+  onTicket: () => void;
+  equity: number;
   status: ConnStatus;
   detail: string;
   last: number | null;
@@ -125,6 +128,17 @@ export function TopBar(props: Props) {
         </span>
         <button type="button" className="icon-btn" data-testid="settings-button" aria-label="Chart settings" onClick={props.onSettings}>
           <IconSettings />
+        </button>
+        <span className="muted" data-testid="equity">
+          Equity <b className="num">{formatUsd(props.equity)}</b>
+        </span>
+        <button
+          type="button"
+          className={props.ticketOpen ? 'chip on' : 'chip'}
+          aria-pressed={props.ticketOpen}
+          onClick={props.onTicket}
+        >
+          Ticket
         </button>
         <button
           type="button"

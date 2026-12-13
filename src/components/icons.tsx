@@ -77,6 +77,15 @@ export function IconPosition({ size }: IconProps) {
   );
 }
 
+export function IconPen({ size }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M14.2 4.8 19 9.6l-8.2 8.2L6 19.2l1.4-4.8 6.8-9.6Z" />
+      <path d="m13 6.2 4.6 4.6" />
+    </svg>
+  );
+}
+
 export function IconText({ size }: IconProps) {
   return (
     <svg {...base(size)}>

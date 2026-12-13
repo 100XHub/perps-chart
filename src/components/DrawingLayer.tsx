@@ -6,7 +6,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import type { Candle, Drawing, DrawStyle, HandleName, PricePoint, ToolId } from '../types';
-import { logicalToTime, timeToLogical } from '../lib/candles';
+import { coordinateOnIndex, floatLogicalAt, logicalToTime, timeToLogical } from '../lib/candles';
 import {
   DEFAULT_DRAW_STYLE,
   applyHandle,
@@ -14,6 +14,7 @@ import {
   newDrawingId,
   positionFromPoints,
   sanitizeDrawing,
+  smoothFreehand,
   snapToCandle,
   type Project,
 } from '../lib/drawings';
@@ -48,7 +49,8 @@ const HINTS: Record<ToolId, string> = {
   hray: 'Click to start a ray to the right',
   rect: 'Click two corners of a zone',
   fib: 'Click the swing start, then the swing end',
-  position: 'Click entry, then the take-profit corner. Stop mirrors at 1:1',
+  pen: 'Drag a freehand stroke · it stays locked to time and price',
+  position: 'Click entry, then target. Stop mirrors at 1:1 · drag feeds the ticket',
   text: 'Click to place a label',
 };
 
@@ -71,6 +73,11 @@ type Props = {
   up: string;
   down: string;
   hotkeys: boolean;
+  focusId?: string | null;
+  focusNonce?: number;
+  onFocusPosition?: (id: string) => void;
+  executePlan?: { id: string; ready: boolean; reason: string | null } | null;
+  onExecutePlan?: (id: string) => void;
 };
 
 function isUiTarget(target: EventTarget | null): boolean {
@@ -84,6 +91,7 @@ export function DrawingLayer(props: Props) {
   const styleRef = useRef<DrawStyle>({ ...DEFAULT_DRAW_STYLE });
   const previewRef = useRef<Drawing[] | null>(null);
   const draftRef = useRef<Draft | null>(null);
+  const penRef = useRef<{ points: PricePoint[]; lastX: number; lastY: number; originX: number; originY: number } | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const armRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -104,12 +112,14 @@ export function DrawingLayer(props: Props) {
     const stack = stackRef.current;
     if (!chart || !series || !stack) return null;
     const candles = getCandles();
+    const xAt = (index: number): number | null => {
+      const x = chart.timeScale().logicalToCoordinate(Math.trunc(index) as Logical);
+      return x == null ? null : (x as number);
+    };
     const xOf = (time: number): number | null => {
       const direct = chart.timeScale().timeToCoordinate(time as UTCTimestamp);
       if (direct != null) return direct as number;
-      const logical = timeToLogical(time, candles, intervalSec);
-      const x = chart.timeScale().logicalToCoordinate(logical as Logical);
-      return x == null ? null : (x as number);
+      return coordinateOnIndex(timeToLogical(time, candles, intervalSec), xAt);
     };
     const yOf = (price: number): number | null => {
       const y = series.priceToCoordinate(price);
@@ -128,13 +138,18 @@ export function DrawingLayer(props: Props) {
     return { chart, series, stack, candles, project, scene };
   };
 
-  const locate = (event: PointerEvent, snap: boolean): PricePoint | null => {
+  const locate = (event: PointerEvent, snap: boolean, precise = false): PricePoint | null => {
     const maps = buildMaps();
     if (!maps) return null;
     const rect = maps.stack.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
-    const logical = maps.chart.timeScale().coordinateToLogical(x);
+    const rough = maps.chart.timeScale().coordinateToLogical(x);
+    const xAt = (index: number): number | null => {
+      const value = maps.chart.timeScale().logicalToCoordinate(Math.trunc(index) as Logical);
+      return value == null ? null : (value as number);
+    };
+    const logical = precise && rough != null ? floatLogicalAt(x, rough as number, xAt) : rough;
     let time: number | null = null;
     if (logical != null) time = logicalToTime(logical as number, maps.candles, propsRef.current.intervalSec);
     else if (typeof maps.chart.timeScale().coordinateToTime(x) === 'number') {
@@ -154,10 +169,18 @@ export function DrawingLayer(props: Props) {
 
   const shownDrawings = (): Drawing[] => {
     const base = previewRef.current ?? propsRef.current.drawings;
+    const extras: Drawing[] = [];
     const draft = draftRef.current;
-    if (!draft?.b) return base;
-    const ghost = draftDrawing(draft, styleRef.current, propsRef.current.intervalSec);
-    return ghost ? [...base, ghost] : base;
+    if (draft?.b) {
+      const ghost = draftDrawing(draft, styleRef.current, propsRef.current.intervalSec);
+      if (ghost) extras.push(ghost);
+    }
+    const pen = penRef.current;
+    if (pen && pen.points.length >= 2) {
+      const ghost = sanitizeDrawing({ id: 'draft', type: 'pen', points: pen.points, style: styleRef.current });
+      if (ghost) extras.push(ghost);
+    }
+    return extras.length ? [...base, ...extras] : base;
   };
 
   const paint = () => {
@@ -232,6 +255,16 @@ export function DrawingLayer(props: Props) {
         if (!origin) return;
         dragRef.current = { id: hit.id, handle: hit.handle, origin, start: structuredClone(start), moved: false };
         setSelectedId(hit.id);
+        if (start.type === 'position') current.onFocusPosition?.(hit.id);
+        stack.setPointerCapture(event.pointerId);
+        return;
+      }
+      if (current.tool === 'pen') {
+        event.preventDefault();
+        event.stopPropagation();
+        const point = locate(event, false, true);
+        if (!point) return;
+        penRef.current = { points: [point], lastX: event.clientX, lastY: event.clientY, originX: event.clientX, originY: event.clientY };
         stack.setPointerCapture(event.pointerId);
         return;
       }
@@ -274,6 +307,19 @@ export function DrawingLayer(props: Props) {
         const hit = hitTest(current.drawings, local.x, local.y, maps.project);
         setHoverId((prev) => (prev === (hit?.id ?? null) ? prev : hit?.id ?? null));
       }
+      if (penRef.current && current.tool === 'pen') {
+        const pen = penRef.current;
+        if (Math.hypot(event.clientX - pen.lastX, event.clientY - pen.lastY) < 2.5) return;
+        const point = locate(event, false, true);
+        if (!point) return;
+        event.preventDefault();
+        event.stopPropagation();
+        pen.points.push(point);
+        pen.lastX = event.clientX;
+        pen.lastY = event.clientY;
+        paintRef.current();
+        return;
+      }
       if (dragRef.current) {
         event.preventDefault();
         event.stopPropagation();
@@ -299,6 +345,28 @@ export function DrawingLayer(props: Props) {
     };
 
     const onUp = (event: PointerEvent) => {
+      const pen = penRef.current;
+      if (pen) {
+        penRef.current = null;
+        const point = locate(event, false, true);
+        if (point) pen.points.push(point);
+        const travel = Math.hypot(event.clientX - pen.originX, event.clientY - pen.originY);
+        const smoothed = smoothFreehand(pen.points);
+        if (travel >= 4 && smoothed.length >= 2) {
+          const drawing = sanitizeDrawing({
+            id: newDrawingId(),
+            type: 'pen',
+            points: smoothed,
+            style: styleRef.current,
+          });
+          if (drawing) {
+            propsRef.current.onCommit([...propsRef.current.drawings, drawing]);
+            setSelectedId(drawing.id);
+          }
+        }
+        paintRef.current();
+        return;
+      }
       const drag = dragRef.current;
       if (drag) {
         dragRef.current = null;
@@ -357,6 +425,10 @@ export function DrawingLayer(props: Props) {
   }, [props.drawings, selectedId]);
 
   useEffect(() => {
+    if (props.focusId) setSelectedId(props.focusId);
+  }, [props.focusNonce, props.focusId]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!propsRef.current.hotkeys) return;
       const target = event.target;
@@ -406,6 +478,7 @@ export function DrawingLayer(props: Props) {
     if (!drawing) return;
     propsRef.current.onCommit([...propsRef.current.drawings, drawing]);
     setSelectedId(drawing.id);
+    if (drawing.type === 'position') propsRef.current.onFocusPosition?.(drawing.id);
   };
 
   const selected = props.drawings.find((item) => item.id === selectedId) ?? null;
@@ -479,6 +552,18 @@ export function DrawingLayer(props: Props) {
               {lineStyle === 'solid' ? '—' : lineStyle === 'dashed' ? '- -' : '···'}
             </button>
           ))}
+          {selected.type === 'position' && props.onExecutePlan ? (
+            <button
+              type="button"
+              className="exec"
+              data-testid="chart-execute"
+              disabled={!props.executePlan || props.executePlan.id !== selected.id || !props.executePlan.ready}
+              title={props.executePlan?.id === selected.id ? props.executePlan.reason ?? 'Execute trade' : 'Execute trade'}
+              onClick={() => props.onExecutePlan?.(selected.id)}
+            >
+              Execute
+            </button>
+          ) : null}
           <button
             type="button"
             className="danger"
@@ -544,6 +629,10 @@ function styleAnchor(drawing: Drawing, project: Project): { x: number; y: number
   if (drawing.type === 'position') {
     time = drawing.entryTime;
     price = Math.max(drawing.entry, drawing.takeProfit, drawing.stop);
+  } else if (drawing.type === 'pen') {
+    const top = drawing.points.reduce((best, point) => (point.price > best.price ? point : best), drawing.points[0]);
+    time = top.time;
+    price = top.price;
   } else if (drawing.type === 'hray' || drawing.type === 'text') {
     time = drawing.a.time;
     price = drawing.a.price;
@@ -555,7 +644,7 @@ function styleAnchor(drawing: Drawing, project: Project): { x: number; y: number
   const y = project.y(price);
   if (x == null || y == null) return null;
   return {
-    x: Math.min(Math.max(8, x), Math.max(8, project.plotW - 220)),
+    x: Math.min(Math.max(8, x), Math.max(8, project.plotW - (drawing.type === 'position' ? 360 : 220))),
     y: Math.max(8, y - 36),
   };
 }
